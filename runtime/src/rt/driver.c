@@ -177,9 +177,12 @@ static void seed_from_init(const char *trace_path, CpuState *s) {
  * for: the US release ULUS10567, version 1.00. Another release or a modified program builds
  * fine but crashes at once (issue #10), so say so instead. "Start anyway" is remembered in
  * launch.cfg for this image (Prepare rewrites launch.cfg). */
-#define IMAGE_SIZE 4913600L
-#define IMAGE_FNV  "c598c561ba3bd1f2"   /* FNV-1a 64 of image.bin from that release */
-static int image_id(const char *path, char hex[17]) {
+/* Known releases: {image.bin size, FNV-1a 64 of image.bin, name}. */
+static const struct { long size; const char *fnv; const char *name; } KNOWN_IMAGES[] = {
+    { 4913600L, "c598c561ba3bd1f2", "ULUS10567 (US, v1.00)" },
+    { 4910976L, "876e08eb66190b48", "ULJM05798 (JP/CHN, v1.01)" },
+};
+static int image_id(const char *path, char hex[17], long *total_out) {
     FILE *f = fopen(path, "rb");
     if (!f) return 0;
     uint64_t h = 0xcbf29ce484222325ull;
@@ -190,13 +193,16 @@ static int image_id(const char *path, char hex[17]) {
     }
     fclose(f);
     snprintf(hex, 17, "%016llx", (unsigned long long)h);
-    if (total != IMAGE_SIZE) hex[0] = 'x';             /* another size: never the expected id */
+    if (total_out) *total_out = total;
     return 1;
 }
 
 static void image_check(const char *image, const char *accepted) {
     char hex[17] = "";
-    if (!image_id(image, hex) || !strcmp(hex, IMAGE_FNV) || !strcmp(hex, accepted)) return;
+long sz = 0; int known = image_id(image, hex, &sz);
+    for (size_t k = 0; k < sizeof(KNOWN_IMAGES) / sizeof(KNOWN_IMAGES[0]); k++)
+        if (sz == KNOWN_IMAGES[k].size && !strcmp(hex, KNOWN_IMAGES[k].fnv)) return;
+    if (!known || !strcmp(hex, accepted)) return;
     fprintf(stderr, "image: %s (id %s) is not the ULUS10567 v1.00 program\n", image, hex);
     if (getenv("SR_OFFSCREEN")) return;                  /* tests: no dialog */
     if (MessageBoxA(NULL, "This game was prepared from a disc image that is not the US release of\n"

@@ -57,7 +57,9 @@ viewcam_ptr       = 0x08C3C58C
 # differently; texture keys show the same shift), so the port's addresses are PSP + 0x600.
 # Found by searching RAM for the save's BP (5880) in the CTI hub: 0x09CABF04.
 liberation_gauge  = 0x09CAB10C   # float, 1000 = full   (PSP 0x09CAAB0C)
-bp                = 0x09CABF04   # u32, BP (points to buy weapons)   (PSP 0x09CAB904)
+bp                = 0x09CABF04   # u32, BP (points to buy weapons)   (PSP 0x09CAAB904)
+
+collide_ra        = 0x08AC1548   # RA after the jal to cam_collide (call 0x08AC1544)
 
 [hooks]
 # Functions whose entry calls sr_func_hook(s, addr) (codegen --hooks); emitted as HOOK_<NAME>.

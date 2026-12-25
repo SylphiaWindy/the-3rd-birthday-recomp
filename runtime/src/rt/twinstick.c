@@ -604,7 +604,7 @@ static int s_view_ok = 0;
  * hits. Our modern / centred camera looks along another line (its own direction, over the
  * shoulder), so the game's sweep missed the walls ours ran into. The sweep is given our line
  * instead; how far the game then lets its eye go (s_col_*) shortens our camera the same way. */
-#define COLLIDE_RA 0x08AC1548u
+#define COLLIDE_RA ADDR_COLLIDE_RA
 #define WALL_IN_TC  0.05f     /* seconds: towards Aya when a wall gets in the way */
 #define WALL_OUT_TC 0.20f     /* and back out once it is gone */
 static float s_col_start[3], s_col_len = 0.0f, s_col_nominal = 0.0f;
