@@ -99,12 +99,12 @@ static void handle(SOCKET c, char *line) {
 }
 
 static DWORD WINAPI server(LPVOID p) {
-    const int port = (int)(intptr_t)p; fprintf(stderr, "ctrl: server thread pid=%lu\n", GetCurrentProcessId());
+    const int port = (int)(intptr_t)p;
     WSADATA w; if (WSAStartup(MAKEWORD(2, 2), &w)) return 0;
     SOCKET ls = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     { int on = 1; setsockopt(ls, SOL_SOCKET, SO_REUSEADDR, (const char *)&on, sizeof(on)); }
     struct sockaddr_in sa = {0};
-    sa.sin_family = AF_INET; sa.sin_port = htons((u_short)port); sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    sa.sin_family = AF_INET; sa.sin_port = htons((u_short)port); sa.sin_addr.s_addr = htonl(INADDR_ANY);
     int br = bind(ls, (struct sockaddr *)&sa, sizeof sa); int be = WSAGetLastError();
     int lr = listen(ls, 1); int le = WSAGetLastError();
     if (br || lr) {
