@@ -99,13 +99,16 @@ static void handle(SOCKET c, char *line) {
 }
 
 static DWORD WINAPI server(LPVOID p) {
-    const int port = (int)(intptr_t)p;
+    const int port = (int)(intptr_t)p; fprintf(stderr, "ctrl: server thread pid=%lu\n", GetCurrentProcessId());
     WSADATA w; if (WSAStartup(MAKEWORD(2, 2), &w)) return 0;
     SOCKET ls = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    { int on = 1; setsockopt(ls, SOL_SOCKET, SO_REUSEADDR, (const char *)&on, sizeof(on)); }
     struct sockaddr_in sa = {0};
     sa.sin_family = AF_INET; sa.sin_port = htons((u_short)port); sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    if (bind(ls, (struct sockaddr *)&sa, sizeof sa) || listen(ls, 1)) {
-        fprintf(stderr, "ctrl: cannot listen on 127.0.0.1:%d\n", port); return 0;
+    int br = bind(ls, (struct sockaddr *)&sa, sizeof sa); int be = WSAGetLastError();
+    int lr = listen(ls, 1); int le = WSAGetLastError();
+    if (br || lr) {
+        fprintf(stderr, "ctrl: cannot listen on 127.0.0.1:%d bind=%d (err %d) listen=%d (err %d)\n", port, br, be, lr, le); return 0;
     }
     fprintf(stderr, "ctrl: listening on 127.0.0.1:%d\n", port);
     for (;;) {
