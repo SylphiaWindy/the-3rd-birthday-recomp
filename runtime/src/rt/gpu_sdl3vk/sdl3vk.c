@@ -529,11 +529,29 @@ static int label_render(Label *L, int px, int accent) {
         vkBindBufferMemory(s_dev, L->buf, L->mem, 0);
         vkMapMemory(s_dev, L->mem, 0, VK_WHOLE_SIZE, 0, &L->map);
     }
+    wchar_t text[256]; const int len = sr_tr_w(L->msg, 0, text, 256);
+#ifndef _WIN32
+    {
+        const int pad = px * 2 / 3, bar = accent ? (px / 5 > 2 ? px / 5 : 2) : 0;
+        int w = sr_text_width(text, len, px, 0) + pad * 2 + bar, h = sr_text_height(px) + pad;
+        if (w > TOAST_MAX_W) w = TOAST_MAX_W;
+        if (h > TOAST_MAX_H) h = TOAST_MAX_H;
+        uint32_t *p = (uint32_t *)malloc((size_t)w * h * 4);   /* not in the mapped buffer: blending reads it back */
+        if (!p) return 0;
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) p[y * w + x] = x < bar ? 0x00E08A2Eu : 0x00141414u;
+        sr_text_draw(p, w, h, bar + pad, pad / 2, text, len, px, 0, 0x00F0F0F0u);
+        uint32_t *dst = (uint32_t *)L->map;
+        for (int i = 0; i < w * h; i++) dst[i] = p[i] | 0xFF000000u;
+        free(p);
+        L->w = w; L->h = h; L->px = px;
+        SDL_strlcpy(L->drawn, L->msg, sizeof(L->drawn));
+        return 1;
+    }
+#else
     HDC dc = CreateCompatibleDC(NULL);
     HFONT font = CreateFontA(-px, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                              CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, SR_UI_FACE);
     HGDIOBJ oldf = SelectObject(dc, font);
-    wchar_t text[256]; const int len = sr_tr_w(L->msg, 0, text, 256);
     SIZE ts; GetTextExtentPoint32W(dc, text, len, &ts);
     int pad = px * 2 / 3, bar = accent ? (px / 5 > 2 ? px / 5 : 2) : 0;
     int w = ts.cx + pad * 2 + bar, h = ts.cy + pad;
@@ -567,6 +585,7 @@ static int label_render(Label *L, int px, int accent) {
     L->w = w; L->h = h; L->px = px;
     SDL_strlcpy(L->drawn, L->msg, sizeof(L->drawn));
     return 1;
+#endif
 }
 
 static void label_copy(const Label *L, VkImage dst, int x, int y) {
@@ -642,6 +661,20 @@ void sdl3vk_menu_show(const char *const *lines, int n, int sel) {
     if (changed) s_menu_dirty = 1;
 }
 
+#ifndef _WIN32
+/* One line with its tab columns (at pos, from x0), like TabbedTextOutW; p NULL: only measure. */
+static int tabbed(uint32_t *p, int w, int h, int x0, int y, const wchar_t *t, int n, const int *tabs, int px, int bold, uint32_t rgb) {
+    int x = x0, tab = 0;
+    for (int i = 0; i < n; ) {
+        int e = i; while (e < n && t[e] != L'\t') e++;
+        x = p ? sr_text_draw(p, w, h, x, y, t + i, e - i, px, bold, rgb) : x + sr_text_width(t + i, e - i, px, bold);
+        if (e < n) { while (tab < 3 && x0 + tabs[tab] <= x) tab++; if (tab < 3) x = x0 + tabs[tab++]; else x += px; }
+        i = e + 1;
+    }
+    return x - x0;
+}
+#endif
+
 static int menu_render(int px) {
     const int zh = sr_lang_zh();
     if (!s_menu_dirty && s_menu_px == px && s_menu_w && s_menu_zh == zh) return 1;
@@ -659,6 +692,37 @@ static int menu_render(int px) {
         vkBindBufferMemory(s_dev, s_menu_buf, s_menu_mem, 0);
         vkMapMemory(s_dev, s_menu_mem, 0, VK_WHOLE_SIZE, 0, &s_menu_map);
     }
+#ifndef _WIN32
+    {
+        const int pad = px, line_h = px * 8 / 5, bar = px / 4 > 3 ? px / 4 : 3, tabs[3] = { px * 11, px * 18, px * 25 };
+        static wchar_t text[MENU_MAX_LINES][256]; int len[MENU_MAX_LINES], w = 0;
+        for (int i = 0; i < s_menu_n; i++) {
+            len[i] = sr_tr_w(s_menu_lines[i], i == 0, text[i], 256);
+            const int lw = tabbed(NULL, 0, 0, 0, 0, text[i], len[i], tabs, i ? px : px * 6 / 5, !i, 0);
+            if (lw > w) w = lw;
+        }
+        w += pad * 3 + bar;
+        int h = pad * 2 + line_h * s_menu_n + line_h / 2;
+        if (w > MENU_MAX_W) w = MENU_MAX_W;
+        if (h > MENU_MAX_H) h = MENU_MAX_H;
+        uint32_t *p = (uint32_t *)malloc((size_t)w * h * 4);
+        if (!p) return 0;
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) p[y * w + x] = x < bar ? 0x00E08A2Eu : 0x00161616u;
+        for (int i = 0; i < s_menu_n; i++) {
+            const int y = pad + i * line_h + (i > 0 ? line_h / 2 : 0);
+            if (i == s_menu_sel && i > 0)
+                for (int yy = y - px / 5; yy < y + line_h - px / 5 && yy < h; yy++)
+                    for (int x = bar; x < w; x++) p[yy * w + x] = 0x00402A18u;
+            tabbed(p, w, h, bar + pad, y, text[i], len[i], tabs, i ? px : px * 6 / 5, !i,
+                   i == 0 ? 0x00F0963Cu : i == s_menu_sel ? 0x00FFFFFFu : 0x00BEBEBEu);
+        }
+        uint32_t *dst = (uint32_t *)s_menu_map;
+        for (int i = 0; i < w * h; i++) dst[i] = p[i] | 0xFF000000u;
+        free(p);
+        s_menu_w = w; s_menu_h = h; s_menu_px = px; s_menu_zh = zh; s_menu_dirty = 0;
+        return 1;
+    }
+#else
     HDC dc = CreateCompatibleDC(NULL);
     HFONT font = CreateFontA(-px, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                              CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, SR_UI_FACE);
@@ -716,6 +780,7 @@ static int menu_render(int px) {
     if (!ok) return 0;
     s_menu_w = w; s_menu_h = h; s_menu_px = px; s_menu_zh = zh; s_menu_dirty = 0;
     return 1;
+#endif
 }
 
 static void menu_record(VkImage dst) {
@@ -790,6 +855,39 @@ void sdl3vk_request_screenshot_named(const char *name) {
 /* ---- screenshots (F12) -------------------------------------------------------------------
  * The visible game image (at the internal resolution, without the menu or toasts) is copied to
  * a host buffer during the present and saved as PNG through GDI+ into screenshots/. */
+#ifndef _WIN32
+#define NAMEF "%s"
+typedef char NAMECH;
+#define NAMEPF(b, n, f, ...) snprintf(b, n, f, __VA_ARGS__)   /* %hs = %s */
+static int png_write(const uint32_t *px, int w, int h, SDL_PixelFormat f, const char *path) {
+    if (w <= 0 || h <= 0) return 0;
+    SDL_Surface *s = SDL_CreateSurfaceFrom(w, h, f, (void *)px, w * 4);
+    const int ok = s && SDL_SavePNG(s, path);
+    if (!ok) fprintf(stderr, "png: %s: %s\n", path, SDL_GetError());
+    SDL_DestroySurface(s);
+    return ok;
+}
+int sdl3vk_png_save(const char *path, const uint32_t *rgba, int w, int h) {
+    char p[MAX_PATH]; snprintf(p, sizeof(p), "%s", path);
+    for (char *c = p; *c; c++) if (*c == '\\') *c = '/';
+    return png_write(rgba, w, h, SDL_PIXELFORMAT_RGBA32, p);
+}
+uint32_t *sdl3vk_png_load(const char *path, int *w, int *h) {
+    SDL_Surface *f = SDL_LoadPNG(path), *s = f ? SDL_ConvertSurface(f, SDL_PIXELFORMAT_RGBA32) : NULL;
+    SDL_DestroySurface(f);
+    if (!s) return NULL;
+    uint32_t *out = s->w > 0 && s->h > 0 && s->w <= 4096 && s->h <= 4096 ? (uint32_t *)malloc((size_t)s->w * s->h * 4) : NULL;
+    if (out) {
+        for (int y = 0; y < s->h; y++) memcpy(out + y * s->w, (const uint8_t *)s->pixels + y * s->pitch, (size_t)s->w * 4);
+        *w = s->w; *h = s->h;
+    }
+    SDL_DestroySurface(s);
+    return out;
+}
+#else
+#define NAMEF "%ls"
+typedef WCHAR NAMECH;
+#define NAMEPF(b, n, f, ...) _snwprintf(b, n, L##f, __VA_ARGS__)
 typedef struct { UINT32 GdiplusVersion; void *DebugEventCallback; BOOL SuppressBackgroundThread; BOOL SuppressExternalCodecs; } GpStartupIn;
 int __stdcall GdiplusStartup(ULONG_PTR *token, const GpStartupIn *input, void *output);
 int __stdcall GdipCreateBitmapFromScan0(INT w, INT h, INT stride, INT format, BYTE *scan0, void **bitmap);
@@ -850,6 +948,7 @@ uint32_t *sdl3vk_png_load(const char *path, int *w, int *h) {
     if (out) { *w = (int)iw; *h = (int)ih; }
     return out;
 }
+#endif
 
 static VkBuffer s_shot_buf; static VkDeviceMemory s_shot_mem; static void *s_shot_map;
 static VkDeviceSize s_shot_cap = 0;
@@ -887,7 +986,11 @@ static void shot_record(VkImage src, int w, int h) {
     s_shot_w = w; s_shot_h = h; s_shot_pending = 1;
 }
 
-static int shot_png(void *px, int w, int h, const WCHAR *name) {
+static int shot_png(void *px, int w, int h, const NAMECH *name) {
+#ifndef _WIN32
+    for (int i = 0; i < w * h; i++) ((uint32_t *)px)[i] |= 0xFF000000u;
+    return png_write((const uint32_t *)px, w, h, SDL_PIXELFORMAT_BGRA32, name);
+#else
     static const CLSID png = { 0x557CF406, 0x1A04, 0x11D3, { 0x9A, 0x73, 0x00, 0x00, 0xF8, 0x1E, 0xF3, 0x2E } };
     for (int i = 0; i < w * h; i++) ((uint32_t *)px)[i] |= 0xFF000000u;   /* the alpha byte is not image content */
     void *bmp = NULL;
@@ -895,6 +998,7 @@ static int shot_png(void *px, int w, int h, const WCHAR *name) {
                    GdipSaveImageToFile(bmp, name, &png, NULL) == 0;
     if (bmp) GdipDisposeImage(bmp);
     return ok;
+#endif
 }
 /* "shotseq": the game thread only copies the frame, a thread of its own writes the PNGs. Writing them
  * on the game thread (5-40 ms each) made every vblank late and moved the frames against the game's
@@ -910,7 +1014,7 @@ static DWORD WINAPI seq_writer(LPVOID arg) {
         SeqShot *q = s_seq_head;
         if (!(s_seq_head = q->next)) s_seq_tail = &s_seq_head;
         ReleaseSRWLockExclusive(&s_seq_lock);
-        WCHAR name[300]; _snwprintf(name, 300, L"%hs", q->path); name[299] = 0;
+        NAMECH name[300]; NAMEPF(name, 300, "%hs", q->path); name[299] = 0;
         if (!shot_png(q->px, q->w, q->h, name)) fprintf(stderr, "screenshot: failed %s\n", q->path);
         free(q);
     }
@@ -935,24 +1039,25 @@ static void shot_save(void) {
     s_shot_pending = 0;
     if (s_shot_rep) { extern void sr_report_frame(const void *, int, int); sr_report_frame(s_shot_map, s_shot_w, s_shot_h); }
     if (!s_shot_png) return;
-    static ULONG_PTR token = 0;
-    if (!token) { GpStartupIn in = { 1, NULL, FALSE, FALSE }; if (GdiplusStartup(&token, &in, NULL) != 0) { token = 0; return; } }
+#ifdef _WIN32
+    if (!gdip_ready()) return;
+#endif
     if (s_shot_seq && seq_push(s_shot_map, s_shot_w, s_shot_h, s_shot_path)) { s_shot_path[0] = 0; return; }
-    WCHAR name[400];
+    NAMECH name[400];
     const char *sd = getenv("SR_SHOTDIR");
     const int named = (sd && s_shot_name[0]) || s_shot_path[0];
     if (s_shot_path[0]) {
-        _snwprintf(name, 400, L"%hs", s_shot_path);
+        NAMEPF(name, 400, "%hs", s_shot_path);
         s_shot_path[0] = 0;
     } else if (named) {
         CreateDirectoryA(sd, NULL);
-        _snwprintf(name, 400, L"%hs\\%hs.png", sd, s_shot_name);
+        NAMEPF(name, 400, "%hs/%hs.png", sd, s_shot_name);
         s_shot_name[0] = 0;
     } else {
         const char *dir = sd && *sd ? sd : "screenshots";   /* test runs keep the player's folder clean */
         CreateDirectoryA(dir, NULL);
         SYSTEMTIME st; GetLocalTime(&st);
-        _snwprintf(name, 400, L"%hs\\3rd_Birthday_%04u-%02u-%02u_%02u-%02u-%02u-%03u.png", dir,
+        NAMEPF(name, 400, "%hs/3rd_Birthday_%04u-%02u-%02u_%02u-%02u-%02u-%03u.png", dir,
                    st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, st.wMilliseconds);
     }
     name[399] = 0;
@@ -960,7 +1065,7 @@ static void shot_save(void) {
     char msg[160];
     if (ok) snprintf(msg, sizeof(msg), "Screenshot saved (%dx%d)", s_shot_w, s_shot_h);
     else snprintf(msg, sizeof(msg), "Screenshot failed");
-    fprintf(stderr, "screenshot: %s %ls\n", msg, name);
+    fprintf(stderr, "screenshot: %s " NAMEF "\n", msg, name);
     if (!named) sdl3vk_toast(msg, 2000);
 }
 
@@ -1294,8 +1399,12 @@ static void poll_input(int *quit) {
                 else bind_assign_pad(ev.gbutton.button);
                 break;
             }
-            if (ev.gbutton.button == s_bind[BA_CROSS].pad) s_menu_ev |= SDL3VK_PSP_CROSS;
-            if (ev.gbutton.button == s_bind[BA_CIRCLE].pad) s_menu_ev |= SDL3VK_PSP_CIRCLE;
+            {   /* save / load lists. A / B too while that button isn't the other one: with Cross and
+                 * Circle moved to triggers (below) or unbound, a pad must still get through a list. */
+                const int pb = ev.gbutton.button, cr = s_bind[BA_CROSS].pad, ci = s_bind[BA_CIRCLE].pad;
+                if (pb == cr || (pb == SDL_GAMEPAD_BUTTON_SOUTH && pb != ci)) s_menu_ev |= SDL3VK_PSP_CROSS;
+                if (pb == ci || (pb == SDL_GAMEPAD_BUTTON_EAST && pb != cr)) s_menu_ev |= SDL3VK_PSP_CIRCLE;
+            }
             switch (ev.gbutton.button) {
             case SDL_GAMEPAD_BUTTON_WEST:       s_menu_ev |= SDL3VK_MENU_CLEAR; break;
             case SDL_GAMEPAD_BUTTON_DPAD_UP:    s_menu_ev |= SDL3VK_MENU_UP; break;
@@ -1448,6 +1557,15 @@ static void poll_input(int *quit) {
     if (b != s_buttons && nlog < 4000) { nlog++; fprintf(stderr, "input: buttons 0x%04x\n", (unsigned)b); }
     if (getenv("SR_KEYLOG") && (b != s_buttons || lx != s_lx || ly != s_ly))
         fprintf(stderr, "keys: buttons 0x%04x stick %u,%u\n", (unsigned)b, (unsigned)lx, (unsigned)ly);
+    {   /* Cross / Circle on a trigger: its press for the save / load lists (buttons: see the event) */
+        static int was[2];
+        for (int i = 0; i < 2; i++) {
+            const int a = i ? BA_CIRCLE : BA_CROSS;
+            const int dn = s_pad && s_bind[a].pad >= PADB_LT && bind_pad_down(s_pad, a);
+            if (dn && !was[i]) s_menu_ev |= i ? SDL3VK_PSP_CIRCLE : SDL3VK_PSP_CROSS;
+            was[i] = dn;
+        }
+    }
     s_buttons = b;
     s_lx = lx; s_ly = ly;
 }

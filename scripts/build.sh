@@ -4,6 +4,9 @@
 #
 #   GAME=ULUS10567 JOBS=6 bash scripts/build.sh [--regen]
 #
+# RUNTIME_ONLY=1 builds only what a release holds (the runtime and the launcher, no game code):
+# it needs no dump of the game.
+#
 # Output goes to build/$GAME/ (gitignored: it contains code derived from the game).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -19,10 +22,13 @@ GEN="$OUT/gen"
 REGEN=0
 [ "${1:-}" = "--regen" ] && REGEN=1
 
-[ -f "$ELF" ] || { echo "missing $ELF (dump it with PPSSPP, see PLAN.md step 0)"; exit 1; }
+RUNTIME_ONLY=${RUNTIME_ONLY:-}
+
+[ -n "$RUNTIME_ONLY" ] || [ -f "$ELF" ] || { echo "missing $ELF (dump it with PPSSPP, see PLAN.md step 0)"; exit 1; }
 mkdir -p "$OUT" "$GEN"
 
 # 1. Relocate, map imports, discover functions, generate C.
+if [ -z "$RUNTIME_ONLY" ]; then
 # Hooked function entries: the game's (versions/<game>.toml) and the enabled code mods'. The
 # code is regenerated only when this list changes (a mod hooking an already hooked function,
 # or a change to a mod's C code, just relinks).
@@ -42,18 +48,21 @@ if [ $REGEN = 1 ] || [ ! -f "$OUT/recomp.c" ] || [ "$ELF" -nt "$OUT/recomp.c" ] 
   echo "$HOOKS" > "$OUT/hooks.txt"
 fi
 
+fi
+
 # 2. Compile the generated chunks in parallel (the single file needs >16 GB RAM).
-CFLAGS=(-O1 -foptimize-sibling-calls -I"$RT/src/rt" -I"$GEN" -DSR_SDL3VK -w)
+MAP="-ffile-prefix-map=$(cygpath -m "$ROOT" 2>/dev/null || echo "$ROOT")=."   # no folder names of this PC in the debug info
+CFLAGS=("$MAP" -O1 -foptimize-sibling-calls -I"$RT/src/rt" -I"$GEN" -DSR_SDL3VK -w)
 GAMEFLAGS=("${CFLAGS[@]}" -DSR_GAME_DLL)   # game.dll: the runtime is reached through SrApi
 export OUT
 export RTH="$RT/src/rt/recomp.h"
-ls "$GEN"/recomp_*.c | xargs -P "$JOBS" -I{} bash -c '
+[ -n "$RUNTIME_ONLY" ] || ls "$GEN"/recomp_*.c | xargs -P "$JOBS" -I{} bash -c '
   c="$1"; o="${c%.c}.o"; shift
   [ "$o" -nt "$c" ] && [ "$o" -nt "$RTH" ] || gcc "$@" -c "$c" -o "$o"' _ {} "${GAMEFLAGS[@]}"
 
 # 3. Runtime + link.
 { [ "$OUT/ge.o" -nt "$RT/src/rt/ge.c" ] && [ "$OUT/ge.o" -nt "$RT/src/rt/recomp.h" ]; } 2>/dev/null || \
-  gcc -O2 -g -fno-math-errno -w -I"$RT/src/rt" -c "$RT/src/rt/ge.c" -o "$OUT/ge.o"
+  gcc "$MAP" -O2 -g -fno-math-errno -w -I"$RT/src/rt" -c "$RT/src/rt/ge.c" -o "$OUT/ge.o"
 
 # ATRAC3/3+ decoder (FFmpeg via PPSSPP's at3_standalone, C++): compiled once, libstdc++ linked
 # statically so the exe needs no extra DLL.
@@ -61,9 +70,9 @@ AT3="$RT/third_party/at3_standalone"
 mkdir -p "$OUT/at3"
 for c in atrac atrac3 atrac3plus atrac3plusdec atrac3plusdsp get_bits compat fft mem; do
   [ "$OUT/at3/$c.o" -nt "$AT3/$c.cpp" ] || \
-    g++ -O2 -w -I"$AT3" -I"$RT/third_party/at3_shim" -c "$AT3/$c.cpp" -o "$OUT/at3/$c.o"
+    g++ "$MAP" -O2 -w -I"$AT3" -I"$RT/third_party/at3_shim" -c "$AT3/$c.cpp" -o "$OUT/at3/$c.o"
 done
-g++ -O2 -Wall -I"$AT3" -I"$RT/src/rt" -c "$RT/src/rt/at3_bridge.cpp" -o "$OUT/at3/at3_bridge.o"
+g++ "$MAP" -O2 -Wall -I"$AT3" -I"$RT/src/rt" -c "$RT/src/rt/at3_bridge.cpp" -o "$OUT/at3/at3_bridge.o"
 
 # Vulkan shaders: GLSL -> embedded SPIR-V (psp_*.inc) when the source is newer. Needs glslc
 # (pacman -S mingw-w64-ucrt-x86_64-shaderc); without it the committed .inc files are used.
@@ -85,6 +94,7 @@ python "$ROOT/tools/toml_addrs.py" --table "$ROOT/versions" "$OUT/game_addrs.h"
 
 RT_SRCS=(recomp.c vfpu_interp.c hle.c hle_ext.c sched.c iso.c mpeg.c pgf.c gui.c audio.c h264_mf.c
          savedata.c osk_win.c driver.c ctrl_server.c atrac_hle.c sas_hle.c twinstick.c mods.c cheats.c update.c report.c lang.c gpu_sdl3vk/sdl3vk.c gpu_sdl3vk/ge_gpu.c gpu_sdl3vk/texpack_ppsspp.c)
+if [ -z "$RUNTIME_ONLY" ]; then
 # Code mods (mods/<name>/mod.toml + *.c, see mods/README.md): each mod's mod_hook gets its own name.
 python "$ROOT/tools/mods_gen.py" --gen "$OUT"
 MOD_OBJS=("$OUT/mods_gen.c")
@@ -95,17 +105,19 @@ while read -r id src; do
   gcc -O2 -g -DSR_GAME_DLL -I"$RT/src/rt" -I"$OUT" -include "$OUT/mods_hooks.h" -Dmod_hook="mod_${id}_hook" -c "$src" -o "$o"
   MOD_OBJS+=("$o")
 done < "$OUT/mods_srcs.txt"
+fi
 # The runtime (GE backend, HLE, scheduler) at -O2; the later flag overrides CFLAGS' -O1, which
 # is only there for the huge generated chunks.
 VERSION="$(tr -d '[:space:]' < "$ROOT/VERSION")"   # release version (window title, update check)
 # xBRZ texture upscaling (Esc menu "Texture upscaling"; runtime/third_party/xbrz, GPL, from PPSSPP)
-g++ -O2 -std=c++17 -w -c "$RT/third_party/xbrz/xbrz.cpp" -o "$OUT/xbrz.o"
-g++ -O2 -std=c++17 -w -c "$RT/third_party/xbrz/xbrz_c.cpp" -o "$OUT/xbrz_c.o"
+g++ "$MAP" -O2 -std=c++17 -w -c "$RT/third_party/xbrz/xbrz.cpp" -o "$OUT/xbrz.o"
+g++ "$MAP" -O2 -std=c++17 -w -c "$RT/third_party/xbrz/xbrz_c.cpp" -o "$OUT/xbrz_c.o"
 gcc "${CFLAGS[@]}" -O2 -g -fno-math-errno -DSR_VERSION="\"$VERSION\"" -I"$OUT" -fuse-ld=lld -o "$OUT/${EXE_NAME:-$GAME}.exe" "$OUT/ge.o" "$OUT"/at3/*.o "$OUT/xbrz.o" "$OUT/xbrz_c.o" \
   "${RT_SRCS[@]/#/$RT/src/rt/}" \
   -lSDL3 -lvulkan-1 -lmfplat -lgdi32 -lgdiplus -lws2_32 -lwinhttp -ldinput8 -ldxguid -lole32 -lwinmm \
   -static-libgcc -Wl,-Bstatic -lstdc++ -lwinpthread -Wl,-Bdynamic
 
+if [ -z "$RUNTIME_ONLY" ]; then
 # game.dll: the generated code, game_glue.c and code mods. The runtime exe above holds no game
 # code and loads it at start (driver.c load_game); on a player's PC tools/prepare.py builds it.
 gcc -O2 -DSR_GAME_DLL -I"$RT/src/rt" -c "$RT/src/rt/game_glue.c" -o "$OUT/game_glue.o"
@@ -113,6 +125,7 @@ gcc -O2 -DSR_GAME_DLL -I"$RT/src/rt" -c "$OUT/mods_gen.c" -o "$OUT/mods_gen.o"
 MOD_OBJS[0]="$OUT/mods_gen.o"
 gcc -shared -s -o "$OUT/${GAME_DLL:-game.dll}" "$GEN"/*.o "$OUT/game_glue.o" "${MOD_OBJS[@]}" -static-libgcc \
   || echo "note: game.dll not rebuilt (in use?)"
+fi
 cp /ucrt64/bin/SDL3.dll "$OUT/" 2>/dev/null || echo "note: SDL3.dll in use (game running), kept the existing copy"
 # SDL3's own dependency and the Vulkan loader next to the exe: a double-click start (no MSYS2 on
 # PATH) found neither and fell back to the slow GDI path.
@@ -121,7 +134,7 @@ cp -r "$RT/font" "$OUT/"
 echo "# init r28=0 r4=0 r5=0" > "$OUT/init.trace"
 # Double-click launch (driver.c launch_defaults): the image, its base and entry point; the
 # VFPU tables next to the executable.
-python "$ROOT/tools/write_launch_cfg.py" "$ELF" "$BASE" "$OUT/launch.cfg"
+[ -n "$RUNTIME_ONLY" ] || python "$ROOT/tools/write_launch_cfg.py" "$ELF" "$BASE" "$OUT/launch.cfg"
 mkdir -p "$OUT/assets" && cp -r "$RT/assets/vfpu" "$OUT/assets/"
 # Unlock-all system data for the launcher's "Unlock all extras" (unlocks/README.md).
 if [ -f "$ROOT/unlocks/ULUS10567SYSDATA/SYSDATA.BIN" ]; then

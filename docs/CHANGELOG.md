@@ -3,6 +3,28 @@
 Versions follow `VERSION` in the repository root; the game and the launcher show it, and the
 update notice compares it with the newest GitHub release. Dates are when the work landed.
 
+## 0.9.33.1 - 2027-01-01
+
+the first release of this fork (SylphiaWindy), on top of BasedYuki's 0.9.33
+
+- the japanese release with the chinese translation works too (ULJM05798, version 1.01). which
+  disc it is gets recognised by itself, and the right button confirms: circle on the japanese
+  release, cross on the US one
+- linux: an AppImage. it builds the game from your disc the same way as on windows, works with
+  a controller only, and keeps everything in ~/.local/share/the-3rd-birthday
+- the launcher and the Esc menu in simplified chinese (by itself, or pick the language)
+- cheats, lock-on and camera work the same on both releases
+- updates come from this fork's releases
+
+这是本 fork 的第一个发布版本，基于 BasedYuki 的 0.9.33：
+
+- 支持日版的汉化版（ULJM05798，1.01 版），自动识别镜像版本；日版用 ○ 确认，美版用 × 确认
+- 新增 Linux 版（AppImage），同样用你自己的镜像在本机生成游戏，只用手柄也能完成全部操作
+- 启动器和游戏内 Esc 菜单支持简体中文
+- 作弊、锁定和镜头功能在两个版本上都可用
+
+prepare the game again after updating (the launcher asks for it)
+
 ## 0.9.33 - 2026-12-31
 
 - locking on with several enemies around doesn't whip the camera around anymore. L now goes for an

@@ -6,7 +6,6 @@
  * loop drives presentation: sceDisplaySetFrameBuf calls gui_present(), which also pumps the window
  * message queue and samples the keyboard. */
 
-#ifdef _WIN32
 #define _CRT_SECURE_NO_WARNINGS
 #include "recomp.h"
 #include "game_addrs.h"
@@ -15,8 +14,10 @@
 #include "gpu_sdl3vk/ge_gpu.h"
 #endif
 #include <windows.h>
+#ifdef _WIN32
 #define DIRECTINPUT_VERSION 0x0800
 #include <dinput.h>
+#endif
 #include <stdint.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -33,14 +34,17 @@
 
 static int      s_on = 0;
 static int      s_sdl3 = 0;            /* SDL3+Vulkan presenter active (src/rt/gpu_sdl3vk) */
-static HWND     s_hwnd;
 static uint32_t *s_px;                 /* PSP_W*PSP_H BGRA for StretchDIBits */
+#ifdef _WIN32
+static HWND     s_hwnd;
 static BITMAPINFO s_bmi;
+#endif
 static uint32_t s_buttons = 0;
 static LARGE_INTEGER s_freq, s_last;   /* frame pacing to ~60 Hz */
 
 /* PSP button bits (sceCtrl): SELECT 0x1, START 0x8, UP 0x10, RIGHT 0x20, DOWN 0x40, LEFT 0x80,
  * LTRIG 0x100, RTRIG 0x200, TRIANGLE 0x1000, CIRCLE 0x2000, CROSS 0x4000, SQUARE 0x8000. */
+#ifdef _WIN32
 static uint32_t read_keys(void) {
     uint32_t b = 0;
     #define K(vk,bit) do { if (GetAsyncKeyState(vk) & 0x8000) b |= (bit); } while (0)
@@ -62,9 +66,11 @@ static uint32_t read_keys(void) {
  * and the many third-party / PS-style pads that present an XInput interface (incl. PS4 via Steam
  * Input or DS4Windows). DirectInput covers a DualShock 4 / generic HID gamepad connected directly.
  * Both feed the same PSP pad mask plus the analog left stick (Lx/Ly, 0..255, 128=centre). */
+#endif
 static uint8_t s_lx = 128, s_ly = 128;     /* live left-stick, latched each present */
 static float s_rx = 0.0f, s_ry = 0.0f;     /* live right stick (-1..1), latched each present */
 static int s_pad_present = 0;               /* a controller is currently connected */
+#ifdef _WIN32
 
 /* XInput (dynamically loaded so we don't hard-depend on a specific xinput*.dll at link time). */
 typedef struct { WORD wButtons; BYTE bLeftTrigger, bRightTrigger; SHORT sThumbLX, sThumbLY, sThumbRX, sThumbRY; } XIGAMEPAD;
@@ -180,6 +186,7 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == WM_KEYDOWN && w == VK_ESCAPE) { PostQuitMessage(0); return 0; }
     return DefWindowProc(h, m, w, l);
 }
+#endif
 
 void gui_init(const char *title) {
 #ifdef SR_SDL3VK
@@ -212,6 +219,11 @@ void gui_init(const char *title) {
         }
     }
 #endif
+#ifndef _WIN32
+    MessageBoxA(NULL, "No picture: a window with Vulkan could not be opened. Is the graphics driver installed?\n"
+                "(run.err in the data folder says more.)", "The 3rd Birthday", MB_ICONERROR);
+    exit(1);
+#else
     WNDCLASSA wc = {0};
     wc.lpfnWndProc = wndproc;
     wc.hInstance = GetModuleHandleA(0);
@@ -234,6 +246,7 @@ void gui_init(const char *title) {
     QueryPerformanceCounter(&s_last);
     s_on = 1;
     pad_init();                            /* XInput / DirectInput controllers */
+#endif
 }
 
 int gui_on(void) { return s_on; }
@@ -488,7 +501,7 @@ static void menu_run(uint32_t fbaddr, int fmt, uint32_t stride) {
         snprintf(buf[M_RESUME], 96, "Resume");
         snprintf(buf[M_CONTROLS], 96, "Controls...");
         snprintf(buf[M_CHEATS], 96, "Cheats...");
-        {   static const char *const ln[3] = { "Auto (as Windows)", "English", "简体中文" };   /* lang.c translates the lines */
+        {   static const char *const ln[3] = { "Auto (as the system)", "English", "简体中文" };   /* lang.c translates the lines */
             snprintf(buf[M_LANG], 96, "Language:  %s", ln[sr_lang_get()]); }
         {   static const char *const cs[3] = { "Classic (orbit, returns behind Aya)", "Modern (over the shoulder, free look)",
                                                "Centred (Aya in the middle, free look)" };
@@ -837,6 +850,7 @@ void gui_present(uint32_t fbaddr, int fmt, uint32_t stride) {
     }
 #endif
 
+#ifdef _WIN32
     MSG msg;
     while (PeekMessageA(&msg, 0, 0, 0, PM_REMOVE)) {
         if (msg.message == WM_QUIT) { _Exit(0); }
@@ -853,6 +867,7 @@ void gui_present(uint32_t fbaddr, int fmt, uint32_t stride) {
     StretchDIBits(dc, 0, 0, cr.right, cr.bottom, 0, 0, PSP_W, PSP_H,
                   s_px, &s_bmi, DIB_RGB_COLORS, SRCCOPY);
     ReleaseDC(s_hwnd, dc);
+#endif
 
 #ifdef SR_SDL3VK
 pace:
@@ -873,4 +888,3 @@ pace:
     }
     QueryPerformanceCounter(&s_last);
 }
-#endif

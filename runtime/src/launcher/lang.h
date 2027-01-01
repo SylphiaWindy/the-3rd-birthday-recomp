@@ -108,6 +108,7 @@ static const char *const k_zh[][2] = {
     { "Reading the game program from your disc image", "从光盘镜像读取游戏程序" },
     { "Translating the game program", "转换游戏程序" },
     { "Translating the game program to C", "把游戏程序转换为 C 代码" },
+    { "Compiling the game (%d/%d) - this takes a few minutes", "编译游戏（%d/%d），需要几分钟" },
     { "Compiling the game (%d/%d)", "编译游戏（%d/%d）" },
     { "Linking game.dll", "链接 game.dll" },
     { "Finishing", "收尾" },

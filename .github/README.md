@@ -1,11 +1,11 @@
 # The 3rd Birthday — native PC port (static recompilation)
 
-A native Windows build of **The 3rd Birthday** (PSP, US release ULUS10567; also the
+**[中文说明](#中文说明汉化版)**
+
+A native Windows and Linux build of **The 3rd Birthday** (PSP, US release ULUS10567; also the
 Japanese release with the Chinese translation, ULJM05798), made by
 statically recompiling the game's MIPS code to C and running it on a native runtime
 with a Vulkan renderer. It is not an emulator: the game logic runs as compiled PC code.
-
-[![Support me on Ko-fi](https://img.shields.io/badge/Support%20me%20on-Ko--fi-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/yuki_visuals7)
 
 ![The launcher](../docs/screenshots/launcher.png)
 
@@ -21,10 +21,37 @@ and a cheats menu. See [What works](#what-works).
 You need your own copy of the game (a PSP disc image you dumped yourself). No game data
 is included in this repository or in the releases.
 
+## 中文说明（汉化版）
+
+本 fork 支持日版的汉化版镜像（**ULJM05798，1.01 版**），同一个程序也支持美版（ULUS10567）。
+
+![汉化版：战斗](../docs/screenshots/chn-fight.jpg)
+![汉化版：锁定与瞄准](../docs/screenshots/chn-aim.jpg)
+![汉化版：无线电对话](../docs/screenshots/chn-radio.jpg)
+![汉化版：游戏内的中文设置菜单](../docs/screenshots/chn-menu.jpg)
+
+- **自动识别**：选择镜像后自动判断是美版还是日版 / 汉化版；换成另一个版本后，再点一次“准备游戏”即可。
+- **中文界面**：启动器和游戏内的 Esc 菜单支持简体中文，默认跟随系统语言，也可以手动切换。
+- **确认键跟随版本**：日版 / 汉化版用 ○ 确认、× 取消，美版用 × 确认、○ 取消。
+- **功能一致**：现代镜头、自由瞄准、60 帧、宽屏、高分辨率和作弊菜单在两个版本上都可用。“解锁全部内容”只适用于美版。
+
+使用方法：
+
+1. 在 [Releases](https://github.com/SylphiaWindy/the-3rd-birthday-recomp/releases) 下载 Windows 版
+   （`The3rdBirthday-<版本>.zip`）或 Linux 版（`The3rdBirthday-<版本>-x86_64.AppImage`）。
+2. 打开启动器（Linux 上直接运行 AppImage），选择你自己的 `.iso` 镜像。
+3. 点“准备游戏”。程序会用你的镜像在本机生成一次游戏（约 3-10 分钟，不下载任何内容），然后点“开始游戏”。
+
+仓库和发布包都不包含游戏数据或汉化补丁，你需要自己准备镜像。只支持 `.iso`，不支持 `.cso` / `.chd`。
+未汉化的日版镜像编号相同，但没有测试过。汉化版的后期关卡也还没有完整通关测试，遇到问题请提
+[issue](https://github.com/SylphiaWindy/the-3rd-birthday-recomp/issues)，并附上游戏内按 F9 生成的报告。
+
 ## Playing it
 
+### Windows
+
 1. Download `The3rdBirthday-<version>.zip` from the
-   [Releases](https://github.com/BasedYuki/the-3rd-birthday-recomp/releases) page and extract it.
+   [Releases](https://github.com/SylphiaWindy/the-3rd-birthday-recomp/releases) page and extract it.
 2. Start `The 3rd Birthday.exe` (the launcher) and choose your own disc image of the game
    (`.iso`; US ULUS10567 or Japanese / Chinese ULJM05798). Which one it is is recognised by
    itself; after choosing the other one, press **Prepare game** again.
@@ -32,6 +59,21 @@ is included in this repository or in the releases.
    signed: click **More info**, then **Run anyway**.
 3. Press **Prepare game**. The game is built once, on your PC, from your disc (3-10 minutes;
    nothing is downloaded). Then press **Play**.
+
+### Linux
+
+1. Download `The3rdBirthday-<version>-x86_64.AppImage` from the same page and make it executable
+   (`chmod +x`, or in the file's properties).
+2. Start it and choose your disc image. It is found by itself if it is in the same folder. The
+   window works with a controller, a keyboard or a mouse, so also in Steam's game mode.
+3. **Prepare game**, then **Play**, as on Windows.
+
+It needs a 64-bit PC, glibc 2.35 or newer (SteamOS 3, Ubuntu 22.04, Debian 12, Fedora 36 and
+later) and a graphics driver with Vulkan. Without FUSE, start it with
+`--appimage-extract-and-run`. Everything of yours (the prepared game, saves, settings, mods) is in
+`~/.local/share/the-3rd-birthday`; `SR_DATA=<folder>` names another one. `--prepare <game.iso>`
+and `--play` work without the start window. Save backups are made by themselves, but the save
+list and the mod switches of the Windows launcher are not in the Linux start window.
 
 The download contains no game code or data: only the PC runtime, the launcher and a kit
 (compiler, Python, translation tools) with which your PC turns your disc into the game.
@@ -42,6 +84,9 @@ Tested: on a clean copy of the download, with nothing else installed, **Prepare 
 finishes in about 3 minutes and **Play** starts the game. All 111 scenes of the game load and
 run at full speed. Not tested yet, so these may give you trouble:
 
+- **Linux.** Tested in Ubuntu 22.04 and 26.04 under WSL, with the software Vulkan driver: both
+  releases prepare, start and play. Real Linux PCs, graphics cards and a Steam Deck haven't been
+  tried yet.
 - **Other PCs.** So far it has only run on one PC: Windows 11 with an NVIDIA RTX 3050 laptop
   GPU. Other graphics cards (AMD, Intel), Windows 10 and older drivers haven't been tried. You
   need a graphics card with Vulkan support and up-to-date drivers.
@@ -63,7 +108,7 @@ run at full speed. Not tested yet, so these may give you trouble:
   been played from start to finish yet. Missions may still have bugs.
 
 If something goes wrong, please open an
-[issue](https://github.com/BasedYuki/the-3rd-birthday-recomp/issues) with your PC (Windows
+[issue](https://github.com/SylphiaWindy/the-3rd-birthday-recomp/issues) with your PC (Windows
 version, graphics card), what happened, and the `run.err` file from the game's folder.
 
 ## The launcher
@@ -101,7 +146,7 @@ icon. Until a disc image is chosen, the background is dark red with the blood on
 
 ## What works
 
-- Boot, menus, movies (H.264 via Windows Media Foundation) with their audio
+- Boot, menus, movies (H.264 via Windows Media Foundation, on Linux FFmpeg) with their audio
 - Gameplay with ATRAC3/ATRAC3+ music and voices and the PSP sound chip (SAS)
 - Optional: skip the boot logos and the opening movie (setting "Skip intro at start", off by default)
 - Saving and loading (a virtual memory stick; a "Game saved" notice after each save)
@@ -193,21 +238,24 @@ runtime, no game code, the same for every release) and `game.dll` (the game's co
 makes the release package (runtime, launcher, kit; checked to hold no game code) and
 `scripts/release.ps1` publishes it.
 
+The Linux version is built by `scripts/linux/`: `make_buildroot.sh` makes an Ubuntu 22.04 folder
+with the compiler and libraries, `build_appimage.sh` builds the AppImage in it (both as root, on
+any Linux or in WSL). What differs from Windows is in `runtime/src/linux/`.
+
 ## Versions
+
+This fork adds a fourth number to the version of the original port it is based on (0.9.33.1).
 
 `VERSION` holds the current version; [`docs/CHANGELOG.md`](../docs/CHANGELOG.md) lists what
 changed. A release carries the notes and the package; the game code is always built from your
 own disc on your PC, so a release never contains it.
 
-## Support
-
-This port is made in my free time. If you enjoy it and want to support the work, you can on
-**[Ko-fi](https://ko-fi.com/yuki_visuals7)**. It's completely optional: the port is and stays
-free.
-
 ## Credits and license
 
-GPL-2.0-or-later. This project builds on other people's work — see
+GPL-2.0-or-later. This is a fork of
+[BasedYuki/the-3rd-birthday-recomp](https://github.com/BasedYuki/the-3rd-birthday-recomp), the original PC port: nearly all of
+the work is theirs. The fork adds the Japanese / Chinese release, the Chinese interface and the
+Linux version. The project builds on other people's work — see
 [`runtime/CREDITS.md`](../runtime/CREDITS.md):
 
 - [PPSSPP](https://github.com/hrydgard/ppsspp) — the reference for PSP behaviour; several

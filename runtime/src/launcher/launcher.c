@@ -24,8 +24,8 @@
 #ifndef SR_VERSION
 #define SR_VERSION "0.0.0"
 #endif
-#define REPO "BasedYuki/the-3rd-birthday-recomp"
-#define REPO_W L"BasedYuki/the-3rd-birthday-recomp"
+#define REPO "SylphiaWindy/the-3rd-birthday-recomp"
+#define REPO_W L"SylphiaWindy/the-3rd-birthday-recomp"
 #define GAME_EXE "ULUS10567.exe"           /* runs every release below (it looks at image.bin) */
 
 /* The releases the port knows (versions/<id>.toml). */
@@ -153,10 +153,10 @@ static char s_latest[32];
 static long long ver_num(const char *v) {
     while (*v && (*v < '0' || *v > '9')) v++;
     long long n = 0;
-    for (int part = 0; part < 3; part++) {
+    for (int part = 0; part < 4; part++) {   /* see update.c */
         long p = 0;
         if (*v >= '0' && *v <= '9') { char *e; p = strtol(v, &e, 10); v = e; }
-        n = n * 100000 + p;
+        n = n * 10000 + p;
         if (*v == '.') v++;
     }
     return n;
@@ -342,6 +342,7 @@ static void saves_fill(void) {
         snprintf(s_saves[s_nsaves++], 64, "%s", fd.cFileName);
     } while (FindNextFileA(h, &fd));
     FindClose(h);
+    if (!s_nsaves) ui_add(lb, LB_ADDSTRING, "(no saves yet)");
 }
 
 static char s_patches[256][MAX_PATH];      /* file names in patches/, in the order of the list */
@@ -598,7 +599,7 @@ static int game_ready(void) {
 /* prepare.py's step in the launcher's language */
 static const char *prep_step(const char *t) {
     static char b[200]; int a, n;
-    if (sscanf(t, "Compiling the game (%d/%d)", &a, &n) == 2) { snprintf(b, sizeof(b), T("Compiling the game (%d/%d)"), a, n); return b; }
+    if (sscanf(t, "Compiling the game (%d/%d)", &a, &n) == 2) { snprintf(b, sizeof(b), strstr(t, "minutes") ? T("Compiling the game (%d/%d) - this takes a few minutes") : T("Compiling the game (%d/%d)"), a, n); return b; }
     snprintf(b, sizeof(b), "%s", T(A8(t)));
     return b;
 }

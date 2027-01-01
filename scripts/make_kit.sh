@@ -41,6 +41,9 @@ cp -n "$M"/bin/*.dll "$M/x86_64-w64-mingw32/bin/"; cp -n "$M"/bin/*.dll "$M/$GL/
 
 # --- Python (MSYS2 UCRT64 build) with a trimmed standard library ---
 P="$OUT/python"
+if [ -n "${KIT_PYTHON:-}" ]; then   # the python/ folder of an earlier kit, when MSYS2 has no Python
+  cp -r "$(cygpath -u "$KIT_PYTHON")" "$P"; find "$P" -name __pycache__ -type d -prune -exec rm -rf {} +
+else
 mkdir -p "$P/lib"
 cp $U/bin/python3.14.exe "$P/python.exe"
 cp $U/bin/libpython3.14.dll "$P/"
@@ -56,6 +59,7 @@ rm -f "$P/lib/python3.14/lib-dynload"/{_test,_xxtest,xxlimited,xxsubtype,_ctypes
 for d in $(ls "$P/lib/python3.14/lib-dynload"/*.pyd); do
   ldd "$d" 2>/dev/null | awk '{print $3}' | grep -i ucrt64 | while read -r x; do cp -n "$x" "$P/"; done || true
 done
+fi
 
 # --- tools, headers, game data description ---
 mkdir -p "$OUT/tools" "$OUT/rt" "$OUT/versions" "$OUT/licenses"

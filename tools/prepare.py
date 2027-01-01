@@ -11,6 +11,8 @@ Steps (each prints "PROGRESS <percent> <text>" for the launcher):
 Only the player's disc is used; nothing is downloaded. The kit folder holds the compiler
 (kit/mingw), the translation tools (kit/tools), the headers (kit/rt) and versions/<game>.toml.
 Dev use: --kit . with MSYS2's gcc on PATH works too (--gcc gcc).
+
+On Linux it is the same with game.so, kit/gcc (scripts/linux/make_kit.sh) and the kit's Python.
 """
 
 import argparse
@@ -25,6 +27,8 @@ from concurrent.futures import ThreadPoolExecutor
 GAME = "ULUS10567"          # default; main() replaces it with the disc's DISC_ID when a
                             # versions/<disc>.toml exists (ULJM05798 = JP/CHN build)
 BASE = 0x08804000
+LINUX = sys.platform.startswith("linux")
+LIB = "game.so" if LINUX else "game.dll"
 
 
 def disc_id_of(iso_path):
@@ -78,6 +82,31 @@ def run(cmd, cwd=None, quiet=True):
     return p.stdout
 
 
+def windows_compiler(own, kit):
+    """gcc, its flags, its flags for the link."""
+    if own:
+        return own, [], ["-static-libgcc"]
+    # the bundled compiler is relocated: name its system headers and libraries explicitly
+    # the kit's compiler finds its own DLLs and programs through PATH
+    os.environ["PATH"] = os.path.join(kit, "mingw", "bin") + os.pathsep + os.environ.get("PATH", "")
+    return (os.path.join(kit, "mingw", "bin", "gcc.exe"), ["-isystem", os.path.join(kit, "mingw", "include")],
+            ["-L" + os.path.join(kit, "mingw", "lib"), "-static-libgcc"])
+
+
+def linux_compiler(own, kit, rt):
+    for v in ("CPATH", "C_INCLUDE_PATH", "LIBRARY_PATH", "COMPILER_PATH", "GCC_EXEC_PREFIX"):
+        os.environ.pop(v, None)
+    pre = os.path.join(rt, "game_pre.h")
+    flags = ["-fPIC", "-fno-stack-protector", "-fno-stack-clash-protection", "-fcf-protection=none", "-fno-asynchronous-unwind-tables",
+             "-U_FORTIFY_SOURCE", "-include", pre if os.path.exists(pre) else os.path.join(rt, "..", "linux", "game_pre.h")]
+    # memcpy, sqrtf and so on come from the game program, which has the C library loaded
+    link = ["-nostdlib", "-fno-use-linker-plugin", "-Wl,-Bsymbolic", "-Wl,-z,noexecstack", "-lgcc"]
+    if own:
+        return own, flags, link
+    g = os.path.join(kit, "gcc")
+    return os.path.join(g, "bin", "gcc"), ["-B" + os.path.join(g, "bin") + "/", "-isystem", os.path.join(g, "include")] + flags, link
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--iso", required=True)
@@ -91,12 +120,10 @@ def main():
     tools = os.path.join(kit, "tools")
     rt = os.path.join(kit, "rt")
     py = sys.executable
-    gcc = a.gcc or os.path.join(kit, "mingw", "bin", "gcc.exe")
-    # the bundled compiler is relocated: name its system headers and libraries explicitly
-    sysinc = [] if a.gcc else ["-isystem", os.path.join(kit, "mingw", "include")]
-    syslib = [] if a.gcc else ["-L" + os.path.join(kit, "mingw", "lib")]
-    if not a.gcc:   # the kit's compiler finds its own DLLs and programs through PATH
-        os.environ["PATH"] = os.path.join(kit, "mingw", "bin") + os.pathsep + os.environ.get("PATH", "")
+    if LINUX:
+        gcc, sysinc, link = linux_compiler(a.gcc, kit, rt)
+    else:
+        gcc, sysinc, link = windows_compiler(a.gcc, kit)
     global GAME
     did = disc_id_of(a.iso)
     if did and os.path.exists(os.path.join(kit, "versions", did + ".toml")):
@@ -111,7 +138,7 @@ def main():
 
     progress(2, "Reading the game program from your disc image")
     elf = os.path.join(work, "EBOOT.elf")
-    run([os.path.join(tools, "eboot_decrypt.exe"), a.iso, elf])
+    run([os.path.join(tools, "eboot_decrypt" if LINUX else "eboot_decrypt.exe"), a.iso, elf])
 
     progress(6, "Translating the game program")
     run([py, os.path.join(tools, "prxload.py"), elf, hex(BASE), "--out=" + os.path.join(game_dir, "image.bin")])
@@ -144,7 +171,7 @@ def main():
     with ThreadPoolExecutor(max_workers=a.jobs) as ex:
         list(ex.map(compile_one, chunks))
 
-    progress(91, "Linking game.dll")
+    progress(91, f"Linking {LIB}")
     objs = [os.path.join(gen, c[:-2] + ".o") for c in chunks]
     run([gcc, "-O2", "-DSR_GAME_DLL", "-I" + rt] + sysinc + ["-c", os.path.join(rt, "game_glue.c"), "-o", os.path.join(work, "game_glue.o")])
     p = subprocess.run([py, os.path.join(tools, "mods_gen.py"), "--gen", work], env=env_mods, capture_output=True,
@@ -158,9 +185,9 @@ def main():
         run([gcc, "-O2", "-DSR_GAME_DLL", "-I" + rt, "-I" + work] + sysinc + ["-include", os.path.join(work, "mods_hooks.h"),
              f"-Dmod_hook=mod_{mid}_hook", "-c", src, "-o", o])
         objs.append(o)
-    dll_tmp = os.path.join(work, "game.dll")
-    run([gcc, "-shared", "-s", "-o", dll_tmp] + objs + syslib + ["-static-libgcc"])
-    shutil.move(dll_tmp, os.path.join(game_dir, "game.dll"))
+    dll_tmp = os.path.join(work, LIB)
+    run([gcc] + (sysinc[:1] if LINUX else []) + ["-shared", "-s", "-o", dll_tmp] + objs + link)
+    shutil.move(dll_tmp, os.path.join(game_dir, LIB))
 
     progress(97, "Finishing")
     run([py, os.path.join(tools, "write_launch_cfg.py"), elf, hex(BASE), os.path.join(game_dir, "launch.cfg")])

@@ -22,6 +22,17 @@
 #include <stdlib.h>
 #include <string.h>
 #include <windows.h>
+#ifndef _WIN32
+#include <dlfcn.h>
+#include <signal.h>
+#define GAME_LIB "./game.so"
+#define LAUNCHER_NAME "The 3rd Birthday (the AppImage)"
+#define LoadLibraryA(n) dlopen((n), RTLD_NOW | RTLD_LOCAL)
+#define GetProcAddress(m, n) dlsym((m), (n))
+#else
+#define GAME_LIB "game.dll"
+#define LAUNCHER_NAME "\"The 3rd Birthday.exe\" (the launcher)"
+#endif
 
 /* The recompiled game code lives in game.dll, built on the player's PC from their own disc
  * (tools/prepare.py); load it and give it the runtime's table (recomp.h SrApi). */
@@ -30,9 +41,12 @@ uint32_t sr_lwl(uint32_t, uint32_t); uint32_t sr_lwr(uint32_t, uint32_t);
 void sr_swl(uint32_t, uint32_t); void sr_swr(uint32_t, uint32_t);
 static int load_game(void) {
     const char *name = getenv("SR_GAME_DLL");
-    HMODULE m = LoadLibraryA(name && *name ? name : "game.dll");
+    HMODULE m = LoadLibraryA(name && *name ? name : GAME_LIB);
     if (!m) {
-        MessageBoxA(NULL, "The game is not prepared yet.\n\nStart \"The 3rd Birthday.exe\" (the launcher) and choose your "
+#ifndef _WIN32
+        fprintf(stderr, "game.so: %s\n", dlerror());
+#endif
+        MessageBoxA(NULL, "The game is not prepared yet.\n\nStart " LAUNCHER_NAME " and choose your "
                     "disc image: it builds the game from it once.", "The 3rd Birthday", MB_ICONINFORMATION);
         return 0;
     }
@@ -50,7 +64,7 @@ static int load_game(void) {
     api.func_hook = sr_func_hook; api.syscall = sr_syscall; api.yield = sr_yield;
     api.unimplemented = sr_unimplemented; api.toast = gui_toast;
     if (!attach || !reg || !attach(&api, SR_API_VERSION)) {
-        MessageBoxA(NULL, "game.dll is from another version of the port.\n\nStart \"The 3rd Birthday.exe\" (the launcher): "
+        MessageBoxA(NULL, "The prepared game is from another version of the port.\n\nStart " LAUNCHER_NAME ": "
                     "it prepares the game again.", "The 3rd Birthday", MB_ICONWARNING);
         return 0;
     }
@@ -70,6 +84,39 @@ static int load_game(void) {
 /* Last-resort crash reporter: a silent host fault (access violation etc.) otherwise kills
  * the process with nothing in the log. Maps a faulting address inside the guest arena back
  * to its guest address. */
+#ifndef _WIN32
+static void sr_crash(int sig, siginfo_t *si, void *uc_) {
+    const ucontext_t *uc = uc_; const uintptr_t ip = (uintptr_t)uc->uc_mcontext.gregs[REG_RIP];
+    const uintptr_t *sp = (const uintptr_t *)uc->uc_mcontext.gregs[REG_RSP];
+    fprintf(stderr, "HOST CRASH: signal %d (%s) at host %p\n", sig, strsignal(sig), (void *)ip);
+    const void *seen[10]; int ns = 0, pfd[2];
+    const int have = !pipe(pfd);                         /* write() fails on unreadable memory instead of crashing */
+    for (int i = -1; i < 256 && ns < 10; i++) {
+        uintptr_t a = ip; Dl_info d;
+        if (i >= 0 && (!have || write(pfd[1], sp + i, sizeof(a)) != sizeof(a) || read(pfd[0], &a, sizeof(a)) != sizeof(a))) break;
+        if (!dladdr((void *)a, &d) || !d.dli_fname) continue;
+        int dup = 0; for (int k = 0; k < ns; k++) dup |= seen[k] == d.dli_fbase;
+        if (dup) continue;
+        seen[ns++] = d.dli_fbase;
+        const char *b = strrchr(d.dli_fname, '/');
+        fprintf(stderr, "  %s %s+0x%llx\n", i < 0 ? "in" : "via", b ? b + 1 : d.dli_fname, (unsigned long long)(a - (uintptr_t)d.dli_fbase));
+    }
+    if (sig == SIGSEGV || sig == SIGBUS) {
+        const uint8_t *fa = si->si_addr;
+        fprintf(stderr, "  %s of host %p", uc->uc_mcontext.gregs[REG_ERR] & 2 ? "write" : "read", (const void *)fa);
+        if (g_mem && fa >= g_mem - 0x04000000 && fa < g_mem + 0x04000000) fprintf(stderr, " (guest 0x%08x)", (uint32_t)(fa - g_mem) + 0x08000000u);
+        fprintf(stderr, "\n");
+    }
+    fflush(stderr);
+    signal(sig, SIG_DFL); raise(sig);                    /* still crash (after reporting) */
+}
+static void crash_init(void) {
+    static char stack[65536]; const stack_t ss = { .ss_sp = stack, .ss_size = sizeof(stack) };   /* a fiber's own may be the problem */
+    sigaltstack(&ss, NULL);
+    struct sigaction sa = { .sa_sigaction = sr_crash, .sa_flags = SA_SIGINFO | SA_ONSTACK | SA_RESETHAND };
+    for (int i = 0; i < 5; i++) sigaction((const int[]){ SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT }[i], &sa, NULL);
+}
+#else
 static LONG WINAPI sr_crash_filter(EXCEPTION_POINTERS *ep) {
     EXCEPTION_RECORD *er = ep->ExceptionRecord;
     fprintf(stderr, "HOST CRASH: exception 0x%08lx at host %p\n",
@@ -111,6 +158,7 @@ static LONG WINAPI sr_crash_filter(EXCEPTION_POINTERS *ep) {
     fflush(stderr);
     return EXCEPTION_CONTINUE_SEARCH;   /* still crash (after reporting) */
 }
+#endif
 
 static uint32_t rd32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
 static uint16_t rd16(const uint8_t *p) { uint16_t v; memcpy(&v, p, 2); return v; }
@@ -217,10 +265,15 @@ static int launch_defaults(int *pargc, char ***pargv) {
     static char exe[MAX_PATH], image[MAX_PATH] = "image.bin", base[32] = "08804000", entry[32] = "",
                 iso[MAX_PATH] = "";
     static char *args[9];
+#ifndef _WIN32
+    /* the start window (launcher_sdl.c) starts us in the data folder */
+    snprintf(exe, sizeof(exe), "the-3rd-birthday");
+#else
     GetModuleFileNameA(NULL, exe, sizeof(exe));
     char dir[MAX_PATH]; snprintf(dir, sizeof(dir), "%s", exe);
     char *sl = strrchr(dir, '\\'); if (sl) *sl = 0;
     SetCurrentDirectoryA(dir);
+#endif
     FILE *f = fopen("launch.cfg", "r");
     if (!f) return 0;
     char line[600];
@@ -248,7 +301,7 @@ static int launch_defaults(int *pargc, char ***pargv) {
         if (!iso[0] || GetFileAttributesA(iso) == INVALID_FILE_ATTRIBUTES) {
             char msg[MAX_PATH + 200];
             snprintf(msg, sizeof(msg), "The disc image of the game was not found%s%s.\n\n"
-                     "Start \"The 3rd Birthday.exe\" (the launcher) and choose your .iso.",
+                     "Start " LAUNCHER_NAME " and choose your .iso.",
                      iso[0] ? ":\n" : "", iso);
             if (getenv("SR_OFFSCREEN")) {               /* tests: no dialog */
                 FILE *e = fopen("run.err", "w"); if (e) { fprintf(e, "%s\n", msg); fclose(e); }
@@ -267,11 +320,13 @@ static int launch_defaults(int *pargc, char ***pargv) {
     freopen("run.err", "w", stderr);
     freopen("run.out", "w", stdout);
     setvbuf(stderr, NULL, _IONBF, 0);   /* the log is complete even after a crash */
+#ifdef _WIN32
     {   /* a console window that exists only for this process (double-click): close it */
         DWORD pids[2];
         /* hidden, not freed: FreeConsole leaves the redirected stderr writing nowhere */
         if (GetConsoleProcessList(pids, 2) == 1) ShowWindow(GetConsoleWindow(), SW_HIDE);
     }
+#endif
     args[0] = exe; args[1] = "--image"; args[2] = image; args[3] = base; args[4] = entry;
     args[5] = "init.trace"; args[6] = "none"; args[7] = "--gui"; args[8] = NULL;
     *pargc = 8; *pargv = args;
@@ -288,10 +343,14 @@ int main(int argc, char **argv) {
         return 2;
     }
 
+#ifndef _WIN32
+    crash_init();
+#else
     if (GetModuleHandleA("RTSSHooks64.dll"))   /* issue #10: its overlay closes the game at start */
         fprintf(stderr, "RivaTuner (RTSS) overlay is active. If the game closes right after starting, "
                         "turn RivaTuner's on-screen display off for ULUS10567.exe.\n");
     SetUnhandledExceptionFilter(sr_crash_filter);
+#endif
     { extern void ctrlsrv_start(void); ctrlsrv_start(); }   /* SR_CTRL test channel */
 
     /* Image mode: a pre-relocated flat image (e.g. a rebased PRX from tools/prxload.py) is

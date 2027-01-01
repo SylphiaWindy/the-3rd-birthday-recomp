@@ -31,9 +31,10 @@ Copy-Item -Recurse (Join-Path $root 'mods\example_wider_fov') (Join-Path $dst 'm
 Copy-Item (Join-Path $root 'docs\CHANGELOG.md') $dst
 
 # the kit, built with MSYS2's tools into the package
+$msys = if ($env:MSYS2_ROOT) { $env:MSYS2_ROOT } else { 'K:\msys64' }   # where MSYS2 is
 $env:MSYSTEM = 'UCRT64'; $env:CHERE_INVOKING = '1'
 Push-Location $root
-try { & K:\msys64\usr\bin\bash.exe -lc "bash scripts/make_kit.sh 'dist/$name/kit'" | Select-Object -Last 1 } finally { Pop-Location }
+try { & "$msys\usr\bin\bash.exe" -lc "bash scripts/make_kit.sh 'dist/$name/kit'" | Select-Object -Last 1 } finally { Pop-Location }
 if (-not (Test-Path (Join-Path $dst 'kit\tools\prepare.py'))) { Write-Error 'kit was not built' }
 
 # no game code may slip in
@@ -76,11 +77,9 @@ Not tested yet (see the README on GitHub):
 - Only those disc images (ULUS10567, ULJM05798) as a plain .iso; no EU version, no .cso/.chd.
 - The launcher's "Unlock all extras" is for the US release only.
 - The whole game has not been played start to finish yet.
-Problems: https://github.com/BasedYuki/the-3rd-birthday-recomp/issues
+Problems: https://github.com/SylphiaWindy/the-3rd-birthday-recomp/issues
   (press F9 in the game when something goes wrong and attach the files from the new folder in
   bugreports; if the game doesn't start, attach run.err)
-
-Support the project (optional): https://ko-fi.com/yuki_visuals7
 
 Licenses: this project GPL-2.0-or-later; the kit's compiler, Python and decrypter keep their
 own licenses (kit\licenses).

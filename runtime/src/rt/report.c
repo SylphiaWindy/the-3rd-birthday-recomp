@@ -24,6 +24,11 @@
 #include <string.h>
 #include <io.h>
 #include <windows.h>
+#ifndef _WIN32
+#include <pwd.h>
+#include <sys/stat.h>
+#include <sys/utsname.h>
+#endif
 
 #ifdef SR_SDL3VK
 #include "gpu_sdl3vk/sdl3vk.h"
@@ -180,6 +185,21 @@ static void name_add1(const char *s, const char *to, int word) {
     for (int i = 0; i < s_nname; i++) if (s_name[i].n == n && same(s_name[i].s, s, n)) return;
     memcpy(s_name[s_nname].s, s, n + 1); s_name[s_nname].n = n; s_name[s_nname].to = to; s_name[s_nname++].word = word;
 }
+#ifndef _WIN32
+static void names_init(void) {
+    s_nname = 0;
+    const char *h = getenv("HOME"), *u = getenv("USER"); struct passwd *pw = getpwuid(getuid());
+    if (!h && pw) h = pw->pw_dir;
+    if (h && strlen(h) > 3) {
+        char t[300]; snprintf(t, sizeof(t), "%s", h); size_t n = strlen(t); while (n > 1 && t[n - 1] == '/') t[--n] = 0;
+        name_add1(t, "~", 0);
+        const char *b = strrchr(t, '/'); if (b) name_add1(b + 1, "<user>", 1);
+    }
+    if (u) name_add1(u, "<user>", 1);
+    if (pw) name_add1(pw->pw_name, "<user>", 1);
+    struct utsname un; if (!uname(&un)) name_add1(un.nodename, "<pc>", 1);
+}
+#else
 /* in the code page the log is written in and in UTF-8; a path with \, / and \\ between folders */
 static void name_add(const WCHAR *w, const char *to, int word) {
     static const UINT cps[2] = { CP_ACP, CP_UTF8 };
@@ -216,6 +236,7 @@ static void names_init(void) {
     n = 300; if (GetComputerNameW(w, &n)) name_add(w, "<pc>", 1);
     WCHAR host[300]; n = 300; if (GetComputerNameExW(ComputerNameDnsHostname, host, &n)) name_add(host, "<pc>", 1);
 }
+#endif
 
 static int slash(int c) { return c == '\\' || c == '/'; }
 /* Append p[0..n) to b with every name replaced. */
@@ -234,7 +255,8 @@ static void put_clean(Buf *b, const char *p, size_t n) {
         /* anybody's profile folder: \Users\<name> */
         if (!to && i > 6 && slash(p[i - 1]) && !slash(p[i])) {
             size_t q = i - 1; while (q > 0 && slash(p[q - 1])) q--;
-            if (q >= 6 && same(p + q - 5, "users", 5) && slash(p[q - 6])) {
+            if ((q >= 6 && same(p + q - 5, "users", 5) && slash(p[q - 6])) ||
+                (q >= 5 && same(p + q - 4, "home", 4) && slash(p[q - 5]))) {
                 size_t e = i, sp = 0;
                 while (e < n && !slash(p[e]) && !strchr("\"'<>|:*?;\r\n", p[e])) { if (p[e] == ' ' && !sp) sp = e; e++; }
                 if (sp && !(e < n && slash(p[e]))) e = sp;   /* no folder after it: the name ends at the space */
@@ -252,7 +274,7 @@ static void put_clean(Buf *b, const char *p, size_t n) {
 /* - files - */
 
 static int write_new(const char *dir, const char *name, const char *p, size_t n) {
-    char path[400]; snprintf(path, sizeof(path), "%s\\%s", dir, name);
+    char path[400]; snprintf(path, sizeof(path), "%s/%s", dir, name);
     FILE *f = fopen(path, "wbx");                       /* x: never over a file that is there */
     if (!f) return 0;
     const int ok = fwrite(p, 1, n, f) == n;
@@ -271,6 +293,17 @@ static int copy_cfg(const char *dir, const char *path, const char *name) {
     const int ok = write_clean(dir, name, &b); free(b.p); return ok;
 }
 
+#ifndef _WIN32
+#undef INVALID_HANDLE_VALUE
+#define INVALID_HANDLE_VALUE (-1)
+#define LOGFILE int
+static size_t read_at(int h, uint64_t at, char *p, size_t n) {
+    size_t got = 0; ssize_t r;
+    while (got < n && (r = pread(h, p + got, n - got, (off_t)(at + got))) > 0) got += (size_t)r;
+    return got;
+}
+#else
+#define LOGFILE HANDLE
 static size_t read_at(HANDLE h, uint64_t at, char *p, size_t n) {
     size_t got = 0;
     LARGE_INTEGER o; o.QuadPart = (LONGLONG)at;
@@ -278,15 +311,26 @@ static size_t read_at(HANDLE h, uint64_t at, char *p, size_t n) {
     while (got < n) { DWORD r = 0; if (!ReadFile(h, p + got, (DWORD)(n - got), &r, NULL) || !r) break; got += r; }
     return got;
 }
+#endif
 static int copy_log(const char *dir) {
     Buf b = {0};
     /* the log is wherever stderr goes (run.err): open that file a second time, for reading */
+#ifndef _WIN32
+    struct stat st; LOGFILE h = INVALID_HANDLE_VALUE;
+    if (!fstat(2, &st) && S_ISREG(st.st_mode)) h = open("/proc/self/fd/2", O_RDONLY | O_CLOEXEC);
+#else
     HANDLE e = (HANDLE)_get_osfhandle(_fileno(stderr)), h = INVALID_HANDLE_VALUE;
     if (e != INVALID_HANDLE_VALUE && GetFileType(e) == FILE_TYPE_DISK)
         h = ReOpenFile(e, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0);
+#endif
     if (h == INVALID_HANDLE_VALUE) putf(&b, "(the log is not going to a file)\r\n");
     else {
-        LARGE_INTEGER sz = {0}; GetFileSizeEx(h, &sz);
+        LARGE_INTEGER sz = {0};
+#ifndef _WIN32
+        sz.QuadPart = st.st_size;
+#else
+        GetFileSizeEx(h, &sz);
+#endif
         const uint64_t n = (uint64_t)sz.QuadPart;
         char *t = malloc(LOG_HEAD + LOG_TAIL);
         if (!t) b.bad = 1;
@@ -298,11 +342,35 @@ static int copy_log(const char *dir) {
             k = read_at(h, n - LOG_TAIL, t, LOG_TAIL); while (a < k && t[a] != '\n') a++;
             if (a < k) put(&b, t + a + 1, k - a - 1);
         }
-        free(t); CloseHandle(h);
+        free(t);
+#ifndef _WIN32
+        close(h);
+#else
+        CloseHandle(h);
+#endif
     }
     const int ok = write_clean(dir, "run.txt", &b); free(b.p); return ok;
 }
 
+#ifndef _WIN32
+static void file_value(const char *path, const char *key, char *out, size_t cap) {   /* "key : value", key="value" */
+    FILE *f = fopen(path, "r"); char l[400]; out[0] = 0;
+    while (f && !out[0] && fgets(l, sizeof(l), f)) {
+        if (strncmp(l, key, strlen(key))) continue;
+        const char *v = l + strlen(key); v += strspn(v, " \t:=\""); snprintf(out, cap, "%s", v); out[strcspn(out, "\"\r\n")] = 0;
+    }
+    if (f) fclose(f);
+}
+static void put_system(Buf *b) {
+    char cpu[128], os[128], total[64], avail[64]; struct utsname u = {0}; uname(&u);
+    file_value("/proc/cpuinfo", "model name", cpu, sizeof(cpu)); file_value("/etc/os-release", "PRETTY_NAME", os, sizeof(os));
+    file_value("/proc/meminfo", "MemTotal", total, sizeof(total)); file_value("/proc/meminfo", "MemAvailable", avail, sizeof(avail));
+    putf(b, "CPU:        %s (%ld threads)\r\n", cpu[0] ? cpu : "?", sysconf(_SC_NPROCESSORS_ONLN));
+    putf(b, "Memory:     %.1f GB, %.1f GB free\r\n", atof(total) / 1048576.0, atof(avail) / 1048576.0);
+    const char *se = getenv("XDG_SESSION_TYPE"), *de = getenv("XDG_CURRENT_DESKTOP");
+    putf(b, "Linux:      %s, kernel %s, %s %s\r\n", os[0] ? os : "?", u.release, se ? se : "?", de ? de : "?");
+}
+#else
 static void reg_str(const char *key, const char *val, char *out, DWORD cap) {
     out[0] = 0;
     if (RegGetValueA(HKEY_LOCAL_MACHINE, key, val, RRF_RT_REG_SZ, NULL, out, &cap) != ERROR_SUCCESS) out[0] = 0;
@@ -324,6 +392,7 @@ static void put_system(Buf *b) {
     putf(b, "Windows:    %s %s %s, build %lu.%lu\r\n", v.dwBuildNumber >= 22000 ? "11" : v.dwMajorVersion == 10 ? "10" : "?",
          ed, rel, v.dwBuildNumber, ubr);
 }
+#endif
 
 static void put_stats(Buf *b, const Job *j) {
     const unsigned n = j->nsec < SECS ? j->nsec : SECS;
@@ -371,7 +440,7 @@ static DWORD WINAPI writer(LPVOID arg) {
         const int k = snprintf(stamp, sizeof(stamp), "%04u-%02u-%02u_%02u-%02u-%02u", j->st.wYear, j->st.wMonth, j->st.wDay,
                                j->st.wHour, j->st.wMinute, j->st.wSecond);
         if (i > 1) snprintf(stamp + k, sizeof(stamp) - (size_t)k, "_%d", i);
-        snprintf(dir, sizeof(dir), "%s\\%s", base, stamp);
+        snprintf(dir, sizeof(dir), "%s/%s", base, stamp);
         made = CreateDirectoryA(dir, NULL) != 0;
         if (!made && GetLastError() != ERROR_ALREADY_EXISTS) break;
     }
@@ -382,8 +451,8 @@ static DWORD WINAPI writer(LPVOID arg) {
         Buf b = {0};
         putf(&b, "The 3rd Birthday - PC port, bug report %04u-%02u-%02u %02u:%02u:%02u\r\n\r\n"
                  "Nothing was sent anywhere. To report a problem, open an issue and drag the files of this folder into it:\r\n"
-                 "https://github.com/BasedYuki/the-3rd-birthday-recomp/issues\r\n"
-                 "Say what you were doing and what went wrong. Your Windows user name was taken out of these files.\r\n\r\n",
+                 "https://github.com/SylphiaWindy/the-3rd-birthday-recomp/issues\r\n"
+                 "Say what you were doing and what went wrong. Your user name was taken out of these files.\r\n\r\n",
              j->st.wYear, j->st.wMonth, j->st.wDay, j->st.wHour, j->st.wMinute, j->st.wSecond);
         putf(&b, "Version:    %s\r\n", sr_version());
         put_system(&b);
@@ -404,7 +473,7 @@ static DWORD WINAPI writer(LPVOID arg) {
                 const uint32_t c = j->px[i];
                 j->px[i] = 0xFF000000u | (c & 0x0000FF00u) | ((c & 0xFFu) << 16) | ((c >> 16) & 0xFFu);
             }
-            char path[400]; snprintf(path, sizeof(path), "%s\\screenshot.png", dir);
+            char path[400]; snprintf(path, sizeof(path), "%s/screenshot.png", dir);
             bad += !sdl3vk_png_save(path, j->px, j->w, j->h);
         } else bad++;
         if (bad) snprintf(s_msg, sizeof(s_msg), "Bug report incomplete (disk full?): bugreports\\%s", stamp);

@@ -10,21 +10,25 @@
  * MFT until it yields one frame (or runs out of data). This keeps the MFT's input queue from
  * overflowing and bounds the work done per sceMpegAvcDecode call.
  *
- * No external dependencies: mfplat.dll / msmpeg2vdec.dll ship with Windows.
+ * No external dependencies: mfplat.dll / msmpeg2vdec.dll ship with Windows. The Linux version
+ * uses the H.264 decoder of FFmpeg instead (the #ifdef parts); everything else is the same.
  */
 
 #define _CRT_SECURE_NO_WARNINGS
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#ifdef _WIN32
 #include <mfapi.h>
 #include <mftransform.h>
 #include <mferror.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
 
+#ifdef _WIN32
 /* GUIDs defined locally (avoids depending on which GUIDs this mingw's mfuuid.a carries). */
 static const GUID L_CLSID_CMSH264Decoder = {0x62CE7E72,0x4C71,0x4D20,{0xB1,0x5D,0x45,0x28,0x31,0xA8,0x7D,0x9D}};
 static const GUID L_IID_IMFTransform    = {0xbf94c121,0x5b05,0x4e6f,{0x80,0x00,0xba,0x59,0x89,0x61,0x41,0x4d}};
@@ -46,11 +50,18 @@ static const GUID L_MF_LOW_LATENCY      = {0x9c27891a,0xed7a,0x40e1,{0x88,0xe8,0
 #ifndef MF_E_NOTACCEPTING
 #define MF_E_NOTACCEPTING ((HRESULT)0xC00D36B5L)
 #endif
-
+#else
+#include <libavcodec/avcodec.h>
+#endif
 
 typedef struct {
     int used;
+#ifdef _WIN32
     IMFTransform *xf;
+#else
+    AVCodecContext *xf; AVPacket *pkt; AVFrame *fr;
+    uint8_t *nv; uint32_t nvCap;   /* the picture as NV12, as Media Foundation gives it */
+#endif
     int outW, outH, outStride;
     int failed;
     int drained;
@@ -139,6 +150,26 @@ static int ps_parse_one(Dec *d) {
     return 1;
 }
 
+#ifndef _WIN32
+/* ---- Linux: FFmpeg's H.264 decoder (linked in, LGPL) ---- */
+static int dec_open(Dec *d) {
+    const AVCodec *c = avcodec_find_decoder(AV_CODEC_ID_H264);
+    if (!c || !(d->xf = avcodec_alloc_context3(c)) || !(d->pkt = av_packet_alloc()) || !(d->fr = av_frame_alloc())) return 0;
+    if (!mflog()) av_log_set_level(AV_LOG_QUIET);
+    d->xf->thread_count = 1;                     /* one picture in, one out: more threads hold pictures back */
+    return avcodec_open2(d->xf, c, NULL) == 0;
+}
+static void dec_close(Dec *d) { avcodec_free_context(&d->xf); av_packet_free(&d->pkt); av_frame_free(&d->fr); free(d->nv); d->nv = NULL; }
+static void dec_drain(Dec *d) { avcodec_send_packet(d->xf, NULL); }
+static int dec_push(Dec *d, const uint8_t *p, uint32_t len) {   /* 1 taken, 0 full, -1 failed */
+    if (av_new_packet(d->pkt, (int)len)) return -1;
+    memcpy(d->pkt->data, p, len);
+    const int r = avcodec_send_packet(d->xf, d->pkt);
+    av_packet_unref(d->pkt);
+    /* a damaged picture is left out and the movie goes on (Media Foundation conceals it) */
+    return r == AVERROR(EAGAIN) ? 0 : r == AVERROR(ENOMEM) ? -1 : 1;
+}
+#else
 /* ---- Media Foundation ------------------------------------------------------------------- */
 static int mf_up(void) {
     if (s_mf_state) return s_mf_state > 0;
@@ -203,6 +234,12 @@ static int dec_open(Dec *d) {
     IMFTransform_ProcessMessage(d->xf, MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0);
     return 1;
 }
+static void dec_close(Dec *d) { if (d->xf) { IMFTransform_Release(d->xf); d->xf = NULL; } }
+static void dec_drain(Dec *d) {
+    IMFTransform_ProcessMessage(d->xf, MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0);
+    IMFTransform_ProcessMessage(d->xf, MFT_MESSAGE_COMMAND_DRAIN, 0);
+}
+#endif
 
 /* Push the next demuxed ES chunk into the MFT. Returns 1 on progress, 0 when the MFT is not
  * accepting (caller should drain output first), -1 on hard failure. */
@@ -228,6 +265,11 @@ static int feed_one(Dec *d) {
     uint32_t end = next_aud(d, d->esCur + 4);
     if (end >= d->esLen && !s_feed_eos) return 2;  /* picture incomplete: wait for more feed */
     uint32_t len = end - d->esCur;
+#ifndef _WIN32
+    const int r = dec_push(d, d->es + d->esCur, len);
+    if (r > 0) { d->esCur = end; es_compact(d); }
+    return r;
+#else
     IMFSample *smp = NULL; IMFMediaBuffer *mb = NULL;
     BYTE *base = NULL;
     int ret = -1;
@@ -250,6 +292,7 @@ static int feed_one(Dec *d) {
     }
     IMFMediaBuffer_Release(mb);
     return ret;
+#endif
 }
 
 static uint8_t clamp8(int v) { return v < 0 ? 0 : v > 255 ? 255 : (uint8_t)v; }
@@ -297,6 +340,25 @@ static void convert_frame(Dec *d, const uint8_t *src, uint32_t srcLen,
 
 /* Try to pull one decoded frame. 1 = frame written to dst, 0 = need more input, -1 = failure. */
 static int pump_out(Dec *d, uint8_t *dst, int frameWidth, int pixelMode) {
+#ifndef _WIN32
+    const int r = avcodec_receive_frame(d->xf, d->fr);
+    if (r == AVERROR(EAGAIN) || r == AVERROR_EOF) return 0;
+    if (r < 0) return r == AVERROR(ENOMEM) ? -1 : 0;
+    const int w = d->fr->width, h = d->fr->height, st = (w + 1) & ~1;
+    if (w != d->outW || h != d->outH) { d->outW = w; d->outH = h; d->outStride = st; if (mflog()) fprintf(stderr, "h264: output %dx%d\n", w, h); }
+    const uint32_t n = (uint32_t)(st * h + st * ((h + 1) / 2));
+    if (dst && (d->fr->format == AV_PIX_FMT_YUV420P || d->fr->format == AV_PIX_FMT_YUVJ420P) && buf_reserve(&d->nv, &d->nvCap, n)) {
+        for (int y = 0; y < h; y++) memcpy(d->nv + y * st, d->fr->data[0] + y * d->fr->linesize[0], (size_t)w);
+        for (int y = 0; y < (h + 1) / 2; y++) {
+            const uint8_t *u = d->fr->data[1] + y * d->fr->linesize[1], *v = d->fr->data[2] + y * d->fr->linesize[2];
+            uint8_t *o = d->nv + (h + y) * st;
+            for (int x = 0; x < st / 2; x++) { o[x * 2] = u[x]; o[x * 2 + 1] = v[x]; }
+        }
+        convert_frame(d, d->nv, n, dst, frameWidth, pixelMode);
+    }
+    av_frame_unref(d->fr);
+    return 1;
+#else
     for (;;) {
         MFT_OUTPUT_STREAM_INFO si;
         memset(&si, 0, sizeof(si));
@@ -341,6 +403,7 @@ static int pump_out(Dec *d, uint8_t *dst, int frameWidth, int pixelMode) {
         IMFMediaBuffer_Release(mb); IMFSample_Release(smp);
         return 1;
     }
+#endif
 }
 
 /* ================= public API (called from mpeg.c) ================= */
@@ -352,7 +415,7 @@ int sr_h264_create(void) {
         memset(d, 0, sizeof(*d));
         d->used = 1;
         if (!dec_open(d)) {
-            if (d->xf) { IMFTransform_Release(d->xf); d->xf = NULL; }
+            dec_close(d);
             d->used = 0;
             return -1;
         }
@@ -365,7 +428,7 @@ int sr_h264_create(void) {
 void sr_h264_destroy(int id) {
     if (id < 0 || id >= MAX_DEC || !s_dec[id].used) return;
     Dec *d = &s_dec[id];
-    if (d->xf) IMFTransform_Release(d->xf);
+    dec_close(d);
     free(d->ps); free(d->es);
     memset(d, 0, sizeof(*d));
 }
@@ -419,8 +482,7 @@ int sr_h264_frame(int id, int eos, uint8_t *dst, int frameWidth, int pixelMode) 
             }
         } else if (eos && !d->drained) {
             d->drained = 1;
-            IMFTransform_ProcessMessage(d->xf, MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0);
-            IMFTransform_ProcessMessage(d->xf, MFT_MESSAGE_COMMAND_DRAIN, 0);
+            dec_drain(d);
         } else {
             return 0;                       /* out of compressed data: wait for more feed */
         }

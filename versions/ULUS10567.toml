@@ -70,6 +70,10 @@ collide_ra        = 0x08AC1548   # RA after the jal to cam_collide (call 0x08AC1
 # Lock-on search (twinstick.c lock_search): the largest elevation (float, 80 degrees in radians)
 # at which the game takes an enemy.
 lock_elev         = 0x08C337F4
+# The same search's points: the table of distance, angle and points, and the pointer to the object
+# that holds the angle's share of them (+0xC74).
+target_tiers      = 0x08C2C160
+target_weight     = 0x08C3C5AC
 # Scene / checkpoint number of the live state (bug reports, report.c). In the heap; found by
 # comparing memory in scenes 22, 25, 27 and 35.
 scene             = 0x09CAD59C

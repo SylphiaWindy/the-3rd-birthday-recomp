@@ -76,6 +76,10 @@ collide_ra        = 0x08AC0C10
 # Lock-on search (twinstick.c lock_search): largest elevation, float 80 degrees in radians.
 # US 0x08C337F4 - 0xA40; the constant table around it is identical in both builds.
 lock_elev         = 0x08C32DB4
+# The same search's points table (US 0x08C2C160, the same numbers in both) and the pointer to the
+# object with the angle's share (US 0x08C3C5AC; 475 matching code references agree).
+target_tiers      = 0x08C2B770
+target_weight     = 0x08C3BB6C
 # scene: in the heap, not located in this build yet (bug reports then say "not known").
 
 [hooks]

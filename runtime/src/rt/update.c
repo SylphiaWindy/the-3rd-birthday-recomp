@@ -11,13 +11,19 @@
 #include <time.h>
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#ifdef _WIN32
 #include <winhttp.h>
+#else
+#include <spawn.h>
+#include <sys/wait.h>
+extern char **environ;
+#endif
 
 #ifndef SR_VERSION
 #define SR_VERSION "0.0.0"
 #endif
 #ifndef SR_UPDATE_REPO
-#define SR_UPDATE_REPO "BasedYuki/the-3rd-birthday-recomp"
+#define SR_UPDATE_REPO "SylphiaWindy/the-3rd-birthday-recomp"
 #endif
 
 void gui_toast(const char *msg);
@@ -32,15 +38,46 @@ const char *sr_update_available(void) { return s_latest[0] ? s_latest : NULL; }
 static long long ver_num(const char *v) {
     while (*v && (*v < '0' || *v > '9')) v++;
     long long n = 0;
-    for (int part = 0; part < 3; part++) {   /* missing parts count as 0 */
+    for (int part = 0; part < 4; part++) {   /* 0.9.33.1: the fork's own number comes after the original port's; missing parts count as 0 */
         long p = 0;
         if (*v >= '0' && *v <= '9') { char *e; p = strtol(v, &e, 10); v = e; }
-        n = n * 100000 + p;
+        n = n * 10000 + p;
         if (*v == '.') v++;
     }
     return n;
 }
 
+/* the tag name in the answer */
+static int find_tag(const char *body, char *tag, int cap) {
+    const char *t = strstr(body, "\"tag_name\"");
+    if (!t || (t = strchr(t + 10, '"')) == NULL) return 0;
+    t++;
+    int i = 0;
+    while (t[i] && t[i] != '"' && i < cap - 1) { tag[i] = t[i]; i++; }
+    tag[i] = 0;
+    return i > 0;
+}
+
+#ifndef _WIN32
+/* Linux: with the system's curl (no curl, no notice) */
+static int fetch_latest(char *tag, int cap) {
+    char url[200]; const char *repo = getenv("SR_UPDATE_REPO");
+    snprintf(url, sizeof(url), "https://api.github.com/repos/%s/releases/latest", repo && *repo ? repo : SR_UPDATE_REPO);
+    char *const argv[] = { "curl", "-fsSL", "--max-time", "15", "-A", "ThirdBirthdayPC/" SR_VERSION, "-H", "Accept: application/vnd.github+json", url, NULL };
+    int p[2]; pid_t pid;
+    if (pipe2(p, O_CLOEXEC)) return 0;
+    posix_spawn_file_actions_t a; posix_spawn_file_actions_init(&a);
+    posix_spawn_file_actions_adddup2(&a, p[1], 1);
+    posix_spawn_file_actions_addopen(&a, 2, "/dev/null", O_WRONLY, 0);
+    const int bad = posix_spawnp(&pid, "curl", &a, NULL, argv, environ);
+    posix_spawn_file_actions_destroy(&a); close(p[1]);
+    static char body[65536]; size_t got = 0; ssize_t n;
+    while (!bad && got < sizeof(body) - 1 && (n = read(p[0], body + got, sizeof(body) - 1 - got)) > 0) got += (size_t)n;
+    body[got] = 0; close(p[0]);
+    if (!bad) waitpid(pid, NULL, 0);
+    return !bad && find_tag(body, tag, cap);
+}
+#else
 static int fetch_latest(char *tag, int cap) {
     int ok = 0;
     HINTERNET ses = WinHttpOpen(L"ThirdBirthdayPC/" SR_VERSION, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
@@ -61,14 +98,7 @@ static int fetch_latest(char *tag, int cap) {
             static char body[65536]; DWORD got = 0, n = 0;
             while (got < sizeof(body) - 1 && WinHttpReadData(req, body + got, (DWORD)(sizeof(body) - 1 - got), &n) && n) got += n;
             body[got] = 0;
-            const char *t = strstr(body, "\"tag_name\"");
-            if (t && (t = strchr(t + 10, '"')) != NULL) {
-                t++;
-                int i = 0;
-                while (t[i] && t[i] != '"' && i < cap - 1) { tag[i] = t[i]; i++; }
-                tag[i] = 0;
-                ok = i > 0;
-            }
+            ok = find_tag(body, tag, cap);
         }
     }
     if (req) WinHttpCloseHandle(req);
@@ -76,6 +106,7 @@ static int fetch_latest(char *tag, int cap) {
     WinHttpCloseHandle(ses);
     return ok;
 }
+#endif
 
 static DWORD WINAPI check_thread(void *arg) {
     (void)arg;

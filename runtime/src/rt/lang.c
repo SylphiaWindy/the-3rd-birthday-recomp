@@ -26,7 +26,7 @@ static const char *const k_zh[][2] = {
     { "Controls...", "操作设置…" },
     { "Cheats...", "作弊…" },
     { "Language:  %s", "语言 (Language)：%s" },
-    { "Auto (as Windows)", "自动（跟随 Windows）" },
+    { "Auto (as the system)", "自动（跟随系统）" },
     { "Camera style:  %s", "镜头模式：%s" },
     { "Classic (orbit, returns behind Aya)", "经典（环绕，自动回到角色背后）" },
     { "Modern (over the shoulder, free look)", "现代（越肩，自由视角）" },

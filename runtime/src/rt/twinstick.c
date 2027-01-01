@@ -426,11 +426,11 @@ static void lock_search(int on) {
  * screen, the best one on screen is taken, or else the best one just off it. It goes in the field where
  * the game looks for a prescribed target first (0x0898C2CC, -1 = none), from the press until it has
  * locked on. Nothing near the view: the game's choice stays. SR_LOCKVIEW=0: always. */
-#define TARGETS_PTR   0x08C3C64Cu   /* the enemies: a std::map (id -> position, flags) at +0xF8 */
+#define TARGETS_PTR   ADDR_GAME_PTR   /* the enemies: a std::map (id -> position, flags) at +0xF8 */
 #define TARGET_FORCED (0x340u + 0x9BF8u)
-#define TARGET_TIERS  0x08C2C160u   /* rows of distance, angle, points */
+#define TARGET_TIERS  ADDR_TARGET_TIERS   /* rows of distance, angle, points */
 #define TARGET_RANGE  0xB2ACu       /* how far she can lock on, 1 = 5000 (0x08AB6374) */
-#define TARGET_WEIGHT 0x08C3C5ACu   /* -> object, +0xC74: the angle's share of the points */
+#define TARGET_WEIGHT ADDR_TARGET_WEIGHT   /* -> object, +0xC74: the angle's share of the points */
 #define LOCK_VIEW_ANG 0.6f          /* about the half width of the picture (radians) */
 #define LOCK_NEAR_ANG 1.2f          /* just off it */
 #define LOCK_VIEW_LEN 2000.0f       /* the last distance tier: no points for anything further away */
@@ -473,7 +473,7 @@ static void lock_scan(uint32_t node, LockScan *k, int depth) {
 static uint32_t lock_pick(uint32_t mgr) {            /* -1: leave it to the game */
     const uint32_t cam = MEM_R32(s_aya + 0x168Cu), map = MEM_R32(mgr + 0xF8u), wt = MEM_R32(TARGET_WEIGHT);
     if (!in_ram(cam) || !in_ram(map) || !in_ram(wt)) return 0xFFFFFFFFu;
-    LockScan k = { .w = rdf(wt + 0xC74u), .elev = rdf(LOCK_ELEV_ADDR), .range = 5000.0f * rdf(mgr + TARGET_RANGE), .pts = { -1.0f, -1.0f, -1.0f } };
+    LockScan k = { .w = rdf(wt + 0xC74u), .elev = rdf(ADDR_LOCK_ELEV), .range = 5000.0f * rdf(mgr + TARGET_RANGE), .pts = { -1.0f, -1.0f, -1.0f } };
     float n = 0.0f;
     for (int i = 0; i < 3; i++) { k.eye[i] = rdf(cam + 0x10u + 4 * i); k.dir[i] = rdf(cam + 0x20u + 4 * i) - k.eye[i]; n += k.dir[i] * k.dir[i]; }
     n = sqrtf(n);

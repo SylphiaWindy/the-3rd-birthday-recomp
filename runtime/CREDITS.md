@@ -112,6 +112,9 @@ a derivative work for licensing purposes.
   `third_party/ppsspp/LICENSE.TXT`).
 - **Media Foundation H.264 path** (`src/rt/h264_mf.c`) — uses Microsoft Media
   Foundation, part of Windows.
+- **Linux version only**: FFmpeg's H.264 decoder (LGPL-2.1-or-later, unchanged, https://ffmpeg.org),
+  FreeType, libpng, zlib, brotli, the Droid Sans Fallback (Apache-2.0) and DejaVu Sans fonts, and the
+  AppImage runtime (MIT, https://github.com/AppImage/type2-runtime)
 
 ## If you only want the recompiler, not PPSSPP
 
